@@ -137,3 +137,12 @@ def get_compiled_graph():
     if _compiled_graph is None:
         _compiled_graph = build_graph().compile()
     return _compiled_graph
+
+if __name__ == "__main__":
+    graph = get_compiled_graph()
+
+    graph.get_graph().draw_mermaid_png(
+        output_file_path="workflow.png"
+    )
+
+    print("Workflow image saved as workflow.png")

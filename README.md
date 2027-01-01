@@ -1,6 +1,6 @@
 # AgentMesh
 
-AgentMesh is a multi-agent competitive research prototype. Give it a company or market question; it gathers findings, analyzes them, drafts a report, and reviews the draft. A supervisor routes between four specialists using LangGraph shared state.
+AgentMesh is a multi-agent competitive research prototype with REST and standard MCP entry points. Give it a company or market question; it gathers findings, analyzes them, drafts a report, and reviews the draft. A supervisor routes between four specialists using LangGraph shared state.
 
 Start with the [beginner walkthrough and interview guide](docs/PROJECT_WALKTHROUGH.md). It explains the final code, limitations, testing exercises, and interview answers. The [code reference](docs/CODE_REFERENCE.md) maps every Python class and function to its source.
 
@@ -23,7 +23,7 @@ flowchart TD
   G --> S
 ```
 
-Agents run sequentially. File tools call a separate HTTP JSON-RPC server with workspace path validation. Its endpoints resemble MCP tools/list and tools/call, but it does **not** implement full MCP initialization, negotiation, or a standard MCP transport. Web searches use Tavily directly.
+Agents run sequentially. The standalone `fastmcp` package exposes four workflow tools at `/mcp`. Agents call Tavily for search and local Python functions for workspace file access. File writes require workflow approval; there are no custom MCP HTTP routes or internal file HTTP client.
 
 ## Run locally
 
@@ -38,14 +38,14 @@ cp .env.example .env
 
 Edit `.env`: provide `GROQ_API_KEY` and set `LLM_MODEL=qwen/qwen3.8-27b` (or another Groq model supporting tools and `reasoning_format=parsed`). Every agent uses the same Groq configuration. Tracing is disabled by default. To enable it, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT`. `LANGSMITH_ENDPOINT` selects your LangSmith API endpoint. Nothing starts LangSmith locally. Set `TAVILY_API_KEY` for web search. The first tiktoken use downloads tokenizer data, so initialize it before an offline demo.
 
-Terminal 1:
+For ChatGPT/MCP:
 
 ```bash
 source .venv/bin/activate
-uvicorn mcp_server.server:app --host 127.0.0.1 --port 8001
+python -m mcp_server.server
 ```
 
-Terminal 2:
+For Swagger/REST (an independent entry point; MCP does not need it):
 
 ```bash
 source .venv/bin/activate
@@ -76,7 +76,7 @@ python -m pytest -q
 ruff check src tests mcp_server --select E9,F
 ```
 
-Alternatively, after configuring `.env`, `docker compose up --build` starts the orchestrator and tool server. Docker stores tool files in a named volume mounted at `/workspace`; local tool files default to `/tmp/mcp_workspace`. File arguments should be workspace-relative, such as `reports/report.md`.
+Alternatively, after configuring `.env`, `docker compose up --build` starts the independent REST and MCP services. Both mount the same workspace volume. Docker stores agent files in a named volume mounted at `/workspace`; local files default to `/tmp/mcp_workspace`. File arguments should be workspace-relative, such as `reports/report.md`.
 
 ## Boundaries
 
@@ -105,3 +105,7 @@ LANGSMITH_ENDPOINT=https://api.smith.langchain.com
 Restart the API after editing `.env`. Start a run and open your LangSmith project to inspect the graph execution and its nested node, model, and tool runs. Runs carry `task_id` metadata; approval resumes create another graph execution with the same task ID. Model and tool inputs/outputs are sent to LangSmith when tracing is enabled. The local cost ledger remains available through the API independently of tracing. LangSmith does not provide application-state persistence here: restarting the API still loses all in-memory runs.
 
 The implementation follows [LangSmith's programmatic tracing configuration](https://docs.langchain.com/langsmith/trace-without-env-vars). Missing credentials or a false tracing flag disable the application tracing context. Automated tests mock trace submission; live delivery requires your account/key.
+
+## Run the whole workflow from ChatGPT
+
+Connect ChatGPT to the MCP server's **`/mcp`** endpoint (port 8001 locally). It discovers `start_research`, `get_research_status`, `get_research_result`, and `respond_to_approval`. A topic prompt can start the full Groq-agent graph; ChatGPT then checks status and fetches the report through MCP. No separate REST API process is needed for this path. See the [MCP workflow guide](docs/MCP_CHATGPT.md) for the exact tool sequence, example prompt, and tests.

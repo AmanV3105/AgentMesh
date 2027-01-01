@@ -18,6 +18,7 @@ class RunStatus(BaseModel):
     iteration: int = 0
     pending_approval: bool = False
     approval_context: str = ""
+    pending_tool_calls: list[dict] = Field(default_factory=list)
     cost_so_far: float = 0.0
     errors: list[str] = Field(default_factory=list)
 

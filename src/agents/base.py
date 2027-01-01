@@ -148,5 +148,4 @@ async def run_agent_llm(
         "content": content,
         "cost_entry": cost_entry,
         "tool_calls": tool_results,
-        "response": response,
     }

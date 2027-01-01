@@ -3,22 +3,22 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 
-from mcp_server import server
+from src.config import settings
+from src.tools.files import resolve_workspace_path
 from src.agents.reviewer import reviewer_node
 from src.api import routes
 from src.graph.builder import build_graph
 from src.models.state import AgentRole, CostEntry, PipelineState
 from src.observability.cost_tracker import CostTracker
-from src.tools.web_search import file_read_tool, file_write_tool
+from src.tools.files import file_read_tool, file_write_tool
 
 
 def test_workspace_boundary(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path / "work"))
-    assert server._resolve_path("report.md") == tmp_path / "work" / "report.md"
+    monkeypatch.setattr(settings, "workspace_root", str(tmp_path / "work"))
+    assert resolve_workspace_path("report.md") == tmp_path / "work" / "report.md"
     with pytest.raises(ValueError):
-        server._resolve_path("../work-secret/key")
+        resolve_workspace_path("../work-secret/key")
 
 
 @pytest.mark.asyncio
@@ -37,7 +37,7 @@ async def test_api_approval_resumes_exact_saved_write(async_client, approved):
 
     try:
         with patch("src.graph.builder.supervisor_node", complete), patch(
-            "src.tools.web_search.file_write_tool"
+            "src.tools.files.file_write_tool"
         ) as write, patch("src.api.routes.get_compiled_graph", return_value=build_graph().compile()):
             write.ainvoke = AsyncMock()
             response = await async_client.post(
@@ -69,17 +69,14 @@ async def test_bad_review_cannot_pass(content):
 
 
 @pytest.mark.asyncio
-async def test_file_tools_use_server(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
-    client = AsyncClient(transport=ASGITransport(app=server.app), base_url="http://tools")
-    with patch("src.tools.mcp_client.MCPToolClient._get_client", new_callable=AsyncMock, return_value=client), patch(
-        "src.tools.mcp_client.MCPToolClient.close", new_callable=AsyncMock
-    ):
-        await file_write_tool.ainvoke({"file_path": "report.md", "content": "Demo"})
-        assert await file_read_tool.ainvoke({"file_path": "report.md"}) == "Demo"
-        with pytest.raises(RuntimeError):
-            await file_read_tool.ainvoke({"file_path": "../secret.txt"})
-    await client.aclose()
+async def test_local_file_tools_respect_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "workspace_root", str(tmp_path))
+    await file_write_tool.ainvoke({"file_path": "reports/report.md", "content": "Demo"})
+    assert await file_read_tool.ainvoke({"file_path": "reports/report.md"}) == "Demo"
+    with pytest.raises(ValueError):
+        await file_read_tool.ainvoke({"file_path": "../secret.txt"})
+    with pytest.raises(ValueError):
+        await file_write_tool.ainvoke({"file_path": "../secret.txt", "content": "Blocked"})
 
 
 def test_zero_model_price():
@@ -87,7 +84,8 @@ def test_zero_model_price():
 
 
 @pytest.mark.asyncio
-async def test_writer_tool_request_pauses_before_execution():
+async def test_writer_tool_request_pauses_before_execution(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "workspace_root", str(tmp_path))
     from unittest.mock import MagicMock
 
     from langchain_core.messages import AIMessage
@@ -102,15 +100,13 @@ async def test_writer_tool_request_pauses_before_execution():
     llm = MagicMock()
     llm.ainvoke = AsyncMock(side_effect=replies)
     llm.bind_tools.return_value = llm
-    with patch("src.agents.base.get_llm", return_value=llm), patch(
-        "src.tools.web_search._call_file_tool", new_callable=AsyncMock
-    ) as dispatch:
+    with patch("src.agents.base.get_llm", return_value=llm):
         result = await build_graph().compile().ainvoke(PipelineState(query="Demo", max_iterations=10))
     assert result["pending_approval"]
     assert result["status"] == "awaiting_approval"
     assert result["draft_report"] == "Draft"
     assert result["pending_tool_calls"][0]["arguments"]["file_path"] == "report.md"
-    dispatch.assert_not_awaited()
+    assert not (tmp_path / "report.md").exists()
     assert llm.ainvoke.await_count == 6
 
 
@@ -168,3 +164,14 @@ async def test_empty_tavily_search_reports_no_evidence(monkeypatch):
         client.return_value.search.return_value = {"results": []}
         with pytest.raises(RuntimeError, match="no live evidence"):
             await web_search_tool.ainvoke({"query": "Acme"})
+
+
+def test_local_workspace_rejects_symlink_escape(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    (workspace / "linked").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(settings, "workspace_root", str(workspace))
+    with pytest.raises(ValueError):
+        resolve_workspace_path("linked/secret.txt")

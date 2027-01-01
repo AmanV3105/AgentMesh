@@ -23,6 +23,6 @@ def test_shared_llm_factory_is_groq(monkeypatch):
     assert llm.groq_api_key.get_secret_value() == "test-groq-key"
     assert llm.reasoning_format == "parsed"
     # Tool schemas must remain compatible with the new provider adapter.
-    from src.tools.web_search import file_write_tool
+    from src.tools.files import file_write_tool
     assert llm.bind_tools([file_write_tool]) is not None
 

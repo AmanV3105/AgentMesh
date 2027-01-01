@@ -1,170 +1,120 @@
-"""MCP server exposing file system and utility tools via HTTP JSON-RPC.
-
-This implements the MCP tools/list and tools/call endpoints that agents
-connect to for file I/O, data lookups, and external API access.
-"""
+"""FastMCP tools for the complete AgentMesh research lifecycle."""
 from __future__ import annotations
 
-import logging
-import os
-from pathlib import Path
-from typing import Any
+import asyncio
+from collections.abc import Awaitable
+from contextlib import asynccontextmanager
+from typing import Annotated, Any
 
-from fastapi import FastAPI
-from pydantic import BaseModel
+from fastapi import HTTPException
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from pydantic import BaseModel, Field
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-app = FastAPI(title="AgentMesh MCP Tool Server", version="1.0.0")
-
-WORKSPACE_ROOT = os.getenv("MCP_WORKSPACE_ROOT", "/tmp/mcp_workspace")
-
-TOOL_DEFINITIONS = [
-    {
-        "name": "read_file",
-        "description": "Read contents of a file from the workspace",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative path within workspace"},
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "write_file",
-        "description": "Write content to a file in the workspace",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative path within workspace"},
-                "content": {"type": "string", "description": "Content to write"},
-            },
-            "required": ["path", "content"],
-        },
-    },
-    {
-        "name": "list_directory",
-        "description": "List files in a workspace directory",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative directory path", "default": "."},
-            },
-        },
-    },
-    {
-        "name": "search_files",
-        "description": "Search for files matching a glob pattern",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "pattern": {"type": "string", "description": "Glob pattern (e.g., '*.md')"},
-            },
-            "required": ["pattern"],
-        },
-    },
-]
+from src.api import routes
+from src.models.api import ApprovalRequest, RunRequest
+from src.observability.langsmith_client import get_langsmith
 
 
-class JsonRpcRequest(BaseModel):
-    jsonrpc: str = "2.0"
-    method: str
-    id: int | str | None = None
-    params: dict[str, Any] | None = None
-
-
-def _resolve_path(relative: str) -> Path:
-    base = Path(WORKSPACE_ROOT).resolve()
-    target = (base / relative).resolve()
-    if not target.is_relative_to(base):
-        raise ValueError(f"Path traversal detected: {relative}")
-    return target
-
-
-def _handle_read_file(args: dict[str, Any]) -> dict[str, Any]:
-    path = _resolve_path(args["path"])
-    if not path.exists():
-        return {"content": [{"type": "text", "text": f"Error: file not found: {args['path']}"}], "isError": True}
-    content = path.read_text(encoding="utf-8")
-    return {"content": [{"type": "text", "text": content}]}
-
-
-def _handle_write_file(args: dict[str, Any]) -> dict[str, Any]:
-    path = _resolve_path(args["path"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(args["content"], encoding="utf-8")
-    return {"content": [{"type": "text", "text": f"Written {len(args['content'])} bytes to {args['path']}"}]}
-
-
-def _handle_list_directory(args: dict[str, Any]) -> dict[str, Any]:
-    path = _resolve_path(args.get("path", "."))
-    if not path.is_dir():
-        return {"content": [{"type": "text", "text": f"Error: not a directory: {args.get('path', '.')}"}], "isError": True}
-    entries = sorted(
-        f"{'[dir]' if p.is_dir() else '[file]'} {p.name}"
-        for p in path.iterdir()
-    )
-    return {"content": [{"type": "text", "text": "\n".join(entries) if entries else "(empty directory)"}]}
-
-
-def _handle_search_files(args: dict[str, Any]) -> dict[str, Any]:
-    base = Path(WORKSPACE_ROOT).resolve()
-    matches = sorted(str(p.relative_to(base)) for p in base.rglob(args["pattern"]))
-    return {"content": [{"type": "text", "text": "\n".join(matches) if matches else "(no matches)"}]}
-
-
-_TOOL_HANDLERS = {
-    "read_file": _handle_read_file,
-    "write_file": _handle_write_file,
-    "list_directory": _handle_list_directory,
-    "search_files": _handle_search_files,
-}
-
-
-@app.post("/mcp/v1/tools/list")
-async def tools_list(request: JsonRpcRequest) -> dict[str, Any]:
-    return {
-        "jsonrpc": "2.0",
-        "id": request.id,
-        "result": {"tools": TOOL_DEFINITIONS},
-    }
-
-
-@app.post("/mcp/v1/tools/call")
-async def tools_call(request: JsonRpcRequest) -> dict[str, Any]:
-    params = request.params or {}
-    tool_name = params.get("name", "")
-    arguments = params.get("arguments", {})
-
-    handler = _TOOL_HANDLERS.get(tool_name)
-    if not handler:
-        return {
-            "jsonrpc": "2.0",
-            "id": request.id,
-            "error": {"code": -32601, "message": f"Unknown tool: {tool_name}"},
-        }
-
+async def _api_result(call: Awaitable[BaseModel]) -> dict[str, Any]:
+    """Reuse the same lifecycle as REST and expose failures as MCP tool errors."""
     try:
-        result = handler(arguments)
-        return {"jsonrpc": "2.0", "id": request.id, "result": result}
-    except Exception as exc:
-        logger.error("Tool %s failed: %s", tool_name, exc)
-        return {
-            "jsonrpc": "2.0",
-            "id": request.id,
-            "error": {"code": -32000, "message": str(exc)},
-        }
+        result = await call
+    except HTTPException as exc:
+        raise ToolError(str(exc.detail)) from exc
+    return result.model_dump(mode="json")
 
 
-@app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "healthy", "service": "mcp-tool-server"}
+@asynccontextmanager
+async def lifespan(server: FastMCP):
+    client = get_langsmith()
+    try:
+        yield
+    finally:
+        if client is not None:
+            await asyncio.to_thread(client.flush)
 
+
+mcp = FastMCP(
+    "AgentMesh",
+    lifespan=lifespan,
+    instructions=(
+        "Use start_research for a user's company/topic research request. It runs the "
+        "complete Groq supervisor, researcher, analyst, writer, and reviewer workflow. "
+        "Keep its task_id. Use get_research_status to wait briefly and check progress. "
+        "If still running, check again; do not start a duplicate job. If awaiting_approval, "
+        "show the pending file path/content and ask the user to approve or deny, then use "
+        "respond_to_approval only for that explicit choice. When completed or failed, use "
+        "get_research_result and show the report, feedback, and any errors. Do not invent "
+        "a report while a run is pending. Runs live in memory and disappear on restart."
+    ),
+)
+
+@mcp.tool(annotations=dict(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True,
+))
+async def start_research(
+    topic: Annotated[str, Field(min_length=1, description="Company, topic, or research question")],
+    max_iterations: Annotated[int, Field(ge=1, le=20)] = 10,
+) -> dict[str, Any]:
+    """Start the full multi-agent research workflow for a topic; return its task_id.
+
+    This starts background work using Groq and Tavily. Poll get_research_status with
+    the returned ID, then call get_research_result. Do not start duplicate tasks.
+    """
+    if not topic.strip():
+        raise ToolError("Topic must not be blank")
+    result = await _api_result(routes.start_run(RunRequest(
+        query=topic.strip(), company_or_topic=topic.strip(), max_iterations=max_iterations,
+    )))
+    return {"task_id": result["task_id"], "status": result["status"]}
+
+@mcp.tool(annotations=dict(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False,
+))
+async def get_research_status(
+    task_id: str,
+    wait_seconds: Annotated[int, Field(ge=0, le=20)] = 10,
+) -> dict[str, Any]:
+    """Check a research run, optionally waiting up to 20 seconds without cancelling it.
+
+    If running, check again later. If awaiting_approval, show pending_tool_calls and
+    ask the user before respond_to_approval. If completed/failed, get_research_result.
+    """
+    await _api_result(routes.get_run_status(task_id))
+    task = routes._active_runs[task_id]["task"]
+    if task is not None and not task.done() and wait_seconds:
+        await asyncio.wait({task}, timeout=wait_seconds)
+    return await _api_result(routes.get_run_status(task_id))
+
+@mcp.tool(annotations=dict(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False,
+))
+async def get_research_result(task_id: str) -> dict[str, Any]:
+    """Retrieve a run's report, reviewer feedback, errors, iterations, and estimated cost.
+
+    A running task may not have a report yet. Completion can be forced by the iteration
+    limit; surface review feedback/errors rather than claiming guaranteed accuracy.
+    """
+    return await _api_result(routes.get_run_result(task_id))
+
+@mcp.tool(annotations=dict(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False,
+))
+async def respond_to_approval(task_id: str, approved: bool, reason: str = "") -> dict[str, Any]:
+    """Resume a waiting run with the user's explicit approval or denial of a file write.
+
+    First show the pending file path/content from get_research_status and obtain the
+    user's choice. approved=true permits the saved write; false skips it. Then poll
+    get_research_status again. Never approve automatically on the user's behalf.
+    """
+    return await _api_result(routes.approve_action(
+        task_id, ApprovalRequest(approved=approved, reason=reason),
+    ))
 
 if __name__ == "__main__":
-    import uvicorn
-
-    Path(WORKSPACE_ROOT).mkdir(parents=True, exist_ok=True)
-    uvicorn.run("mcp_server.server:app", host="0.0.0.0", port=8001, reload=True)
+    mcp.run(
+        transport="http",
+        host="0.0.0.0",
+        port=8001,
+    )

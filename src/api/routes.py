@@ -71,6 +71,7 @@ async def get_run_status(task_id: str) -> RunStatus:
         iteration=state.iteration,
         pending_approval=state.pending_approval,
         approval_context=state.approval_context,
+        pending_tool_calls=state.pending_tool_calls,
         cost_so_far=CostTracker.aggregate(state.cost_ledger),
         errors=state.errors,
     )

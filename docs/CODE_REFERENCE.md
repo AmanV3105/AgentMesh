@@ -41,9 +41,9 @@ Explanation: walkthrough section 6.
 |---|---|
 | `RunRequest` (class) | [line 8](../src/models/api.py#L8) |
 | `RunStatus` (class) | [line 14](../src/models/api.py#L14) |
-| `RunResponse` (class) | [line 25](../src/models/api.py#L25) |
-| `ApprovalRequest` (class) | [line 36](../src/models/api.py#L36) |
-| `ApprovalResponse` (class) | [line 41](../src/models/api.py#L41) |
+| `RunResponse` (class) | [line 26](../src/models/api.py#L26) |
+| `ApprovalRequest` (class) | [line 37](../src/models/api.py#L37) |
+| `ApprovalResponse` (class) | [line 42](../src/models/api.py#L42) |
 
 ## src/api/routes.py
 
@@ -55,9 +55,9 @@ Explanation: walkthrough section 7.
 | `_execute` (async function) | [line 36](../src/api/routes.py#L36) |
 | `start_run` (async function) | [line 51](../src/api/routes.py#L51) |
 | `get_run_status` (async function) | [line 65](../src/api/routes.py#L65) |
-| `get_run_result` (async function) | [line 80](../src/api/routes.py#L80) |
-| `approve_action` (async function) | [line 95](../src/api/routes.py#L95) |
-| `health_check` (async function) | [line 117](../src/api/routes.py#L117) |
+| `get_run_result` (async function) | [line 81](../src/api/routes.py#L81) |
+| `approve_action` (async function) | [line 96](../src/api/routes.py#L96) |
+| `health_check` (async function) | [line 118](../src/api/routes.py#L118) |
 
 ## src/graph/builder.py
 
@@ -140,10 +140,10 @@ Explanation: walkthrough section 12.
 
 | Symbol | Source |
 |---|---|
-| `ToolRegistry` (class) | [line 27](../src/tools/registry.py#L27) |
-| `ToolRegistry.__init__` (function) | [line 30](../src/tools/registry.py#L30) |
-| `ToolRegistry.get_tools_for_agent` (function) | [line 34](../src/tools/registry.py#L34) |
-| `ToolRegistry.requires_approval` (function) | [line 38](../src/tools/registry.py#L38) |
+| `ToolRegistry` (class) | [line 28](../src/tools/registry.py#L28) |
+| `ToolRegistry.__init__` (function) | [line 31](../src/tools/registry.py#L31) |
+| `ToolRegistry.get_tools_for_agent` (function) | [line 35](../src/tools/registry.py#L35) |
+| `ToolRegistry.requires_approval` (function) | [line 39](../src/tools/registry.py#L39) |
 
 ## src/tools/web_search.py
 
@@ -152,37 +152,29 @@ Explanation: walkthrough section 12.
 | Symbol | Source |
 |---|---|
 | `web_search_tool` (async function) | [line 14](../src/tools/web_search.py#L14) |
-| `file_read_tool` (async function) | [line 46](../src/tools/web_search.py#L46) |
-| `file_write_tool` (async function) | [line 59](../src/tools/web_search.py#L59) |
-| `_call_file_tool` (async function) | [line 64](../src/tools/web_search.py#L64) |
 
-## src/tools/mcp_client.py
+## src/tools/files.py
 
 Explanation: walkthrough section 12.
 
 | Symbol | Source |
 |---|---|
-| `MCPToolClient` (class) | [line 13](../src/tools/mcp_client.py#L13) |
-| `MCPToolClient.__init__` (function) | [line 20](../src/tools/mcp_client.py#L20) |
-| `MCPToolClient._get_client` (async function) | [line 24](../src/tools/mcp_client.py#L24) |
-| `MCPToolClient.call_tool` (async function) | [line 29](../src/tools/mcp_client.py#L29) |
-| `MCPToolClient.close` (async function) | [line 54](../src/tools/mcp_client.py#L54) |
+| `resolve_workspace_path` (function) | [line 9](../src/tools/files.py#L9) |
+| `file_read_tool` (async function) | [line 18](../src/tools/files.py#L18) |
+| `file_write_tool` (async function) | [line 24](../src/tools/files.py#L24) |
 
 ## mcp_server/server.py
 
-Explanation: walkthrough section 12.
+Explanation: walkthrough section 21.
 
 | Symbol | Source |
 |---|---|
-| `JsonRpcRequest` (class) | [line 71](../mcp_server/server.py#L71) |
-| `_resolve_path` (function) | [line 78](../mcp_server/server.py#L78) |
-| `_handle_read_file` (function) | [line 86](../mcp_server/server.py#L86) |
-| `_handle_write_file` (function) | [line 94](../mcp_server/server.py#L94) |
-| `_handle_list_directory` (function) | [line 101](../mcp_server/server.py#L101) |
-| `_handle_search_files` (function) | [line 112](../mcp_server/server.py#L112) |
-| `tools_list` (async function) | [line 127](../mcp_server/server.py#L127) |
-| `tools_call` (async function) | [line 136](../mcp_server/server.py#L136) |
-| `health` (async function) | [line 162](../mcp_server/server.py#L162) |
+| `_api_result` (async function) | [line 19](../mcp_server/server.py#L19) |
+| `lifespan` (async function) | [line 29](../mcp_server/server.py#L29) |
+| `start_research` (async function) | [line 56](../mcp_server/server.py#L56) |
+| `get_research_status` (async function) | [line 75](../mcp_server/server.py#L75) |
+| `get_research_result` (async function) | [line 93](../mcp_server/server.py#L93) |
+| `respond_to_approval` (async function) | [line 104](../mcp_server/server.py#L104) |
 
 ## src/middleware/token_budget.py
 
@@ -228,6 +220,24 @@ Explanation: walkthrough section 14.
 |---|---|
 | `get_langsmith` (function) | [line 16](../src/observability/langsmith_client.py#L16) |
 | `trace_pipeline` (function) | [line 31](../src/observability/langsmith_client.py#L31) |
+
+## tests/test_mcp_workflow.py
+
+Explanation: walkthrough section 21.
+
+| Symbol | Source |
+|---|---|
+| `model_with` (function) | [line 18](../tests/test_mcp_workflow.py#L18) |
+| `tool` (async function) | [line 25](../tests/test_mcp_workflow.py#L25) |
+| `test_full_pipeline_can_run_entirely_through_mcp` (async function) | [line 32](../tests/test_mcp_workflow.py#L32) |
+| `test_mcp_approval_controls_real_workspace_write` (async function) | [line 57](../tests/test_mcp_workflow.py#L57) |
+| `test_mcp_reviewer_revision_loop` (async function) | [line 88](../tests/test_mcp_workflow.py#L88) |
+| `test_mcp_errors_are_model_readable` (async function) | [line 112](../tests/test_mcp_workflow.py#L112) |
+| `test_wait_does_not_cancel_running_pipeline` (async function) | [line 128](../tests/test_mcp_workflow.py#L128) |
+| `test_wait_does_not_cancel_running_pipeline.slow_graph` (async function) | [line 132](../tests/test_mcp_workflow.py#L132) |
+| `test_streamable_http_initialization_discovery_and_workflow` (async function) | [line 154](../tests/test_mcp_workflow.py#L154) |
+| `test_mcp_researcher_uses_tavily` (async function) | [line 195](../tests/test_mcp_workflow.py#L195) |
+| `test_mcp_surfaces_pipeline_failure` (async function) | [line 219](../tests/test_mcp_workflow.py#L219) |
 
 ## tests/test_groq.py
 
@@ -291,13 +301,14 @@ Explanation: walkthrough section 16.
 | `test_api_approval_resumes_exact_saved_write` (async function) | [line 26](../tests/test_regressions.py#L26) |
 | `test_api_approval_resumes_exact_saved_write.complete` (async function) | [line 35](../tests/test_regressions.py#L35) |
 | `test_bad_review_cannot_pass` (async function) | [line 64](../tests/test_regressions.py#L64) |
-| `test_file_tools_use_server` (async function) | [line 72](../tests/test_regressions.py#L72) |
-| `test_zero_model_price` (function) | [line 85](../tests/test_regressions.py#L85) |
-| `test_writer_tool_request_pauses_before_execution` (async function) | [line 90](../tests/test_regressions.py#L90) |
-| `test_search_outage_does_not_fabricate_results` (async function) | [line 118](../tests/test_regressions.py#L118) |
-| `test_search_requires_tavily_key` (async function) | [line 130](../tests/test_regressions.py#L130) |
-| `test_tavily_search_normalizes_results` (async function) | [line 142](../tests/test_regressions.py#L142) |
-| `test_empty_tavily_search_reports_no_evidence` (async function) | [line 162](../tests/test_regressions.py#L162) |
+| `test_local_file_tools_respect_workspace` (async function) | [line 72](../tests/test_regressions.py#L72) |
+| `test_zero_model_price` (function) | [line 82](../tests/test_regressions.py#L82) |
+| `test_writer_tool_request_pauses_before_execution` (async function) | [line 87](../tests/test_regressions.py#L87) |
+| `test_search_outage_does_not_fabricate_results` (async function) | [line 114](../tests/test_regressions.py#L114) |
+| `test_search_requires_tavily_key` (async function) | [line 126](../tests/test_regressions.py#L126) |
+| `test_tavily_search_normalizes_results` (async function) | [line 138](../tests/test_regressions.py#L138) |
+| `test_empty_tavily_search_reports_no_evidence` (async function) | [line 158](../tests/test_regressions.py#L158) |
+| `test_local_workspace_rejects_symlink_escape` (function) | [line 169](../tests/test_regressions.py#L169) |
 
 ## Package initializers and non-Python files
 
@@ -309,4 +320,4 @@ Removed the unreferenced agent DTO module, alternate pipeline entry helper, regi
 
 Behavior fixes accompany cleanup: saved-write approval resumes at the gate; file wrappers use the server; resolved paths enforce workspace boundaries; search outages no longer fabricate evidence; invalid reviews request revision; zero prices are accepted; API graph recursion supports its configured iteration range.
 
-Run the verification commands from README. Tests use mocked model output and an in-process tool server. No live model, remote tracing, Docker, or factual-quality benchmark is implied.
+Run the verification commands from README. Tests use mocked model output and local workspace file operations. No live model, remote tracing, Docker, or factual-quality benchmark is implied.

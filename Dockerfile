@@ -16,4 +16,4 @@ CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM base AS mcp-server
 EXPOSE 8001
-CMD ["uvicorn", "mcp_server.server:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["python", "-m", "mcp_server.server"]

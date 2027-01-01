@@ -3,7 +3,8 @@ from __future__ import annotations
 from langchain_core.tools import BaseTool
 
 from src.models.state import AgentRole
-from src.tools.web_search import file_read_tool, file_write_tool, web_search_tool
+from src.tools.files import file_read_tool, file_write_tool
+from src.tools.web_search import web_search_tool
 
 # Static per-agent tool permissions.
 _AGENT_TOOL_SCOPE: dict[AgentRole, list[str]] = {

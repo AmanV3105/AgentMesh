@@ -40,35 +40,3 @@ async def web_search_tool(query: str) -> str:
     if not results:
         raise RuntimeError("Tavily returned no results; no live evidence available.")
     return json.dumps(results, indent=2)
-
-
-@tool
-async def file_read_tool(file_path: str) -> str:
-    """Read content from a file via MCP file system access.
-
-    Args:
-        file_path: Path to the file to read.
-
-    Returns:
-        The file contents as a string.
-    """
-    return await _call_file_tool("read_file", {"path": file_path})
-
-
-@tool
-async def file_write_tool(file_path: str, content: str) -> str:
-    """Write a workspace-relative file through the tool server after human approval."""
-    return await _call_file_tool("write_file", {"path": file_path, "content": content})
-
-
-async def _call_file_tool(name: str, arguments: dict) -> str:
-    from src.tools.mcp_client import MCPToolClient
-
-    client = MCPToolClient()
-    try:
-        result = await client.call_tool(name, arguments)
-        if result.get("error") or result.get("isError"):
-            raise RuntimeError(str(result))
-        return "\n".join(item["text"] for item in result.get("content", []) if item.get("type") == "text")
-    finally:
-        await client.close()

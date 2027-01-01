@@ -6,7 +6,7 @@ Researching a company manually involves searching sources, extracting facts, dra
 
 A suitable 45-second explanation:
 
-> AgentMesh is a Python research-report prototype exposed through FastAPI. A LangGraph supervisor coordinates a researcher, analyst, writer, and reviewer. Each role has a separate prompt and reads or updates typed shared state. The researcher can search the web, and file operations go through a workspace-limited JSON-RPC tool server. The writer can revise its report based on reviewer feedback. File writes require human approval. The system also estimates LLM cost, truncates long inputs, retries specialist failures, and optionally sends native graph/model/tool traces to LangSmith. All roles use Groq with an environment-selected Qwen model. Runs stay in memory with no database. Its current limits include loss of run state on restart, sequential execution, and incomplete MCP interoperability.
+> AgentMesh is a Python research-report prototype exposed through FastAPI. A LangGraph supervisor coordinates a researcher, analyst, writer, and reviewer. Each role has a separate prompt and reads or updates typed shared state. The researcher can search the web, and file operations use local Python functions limited to a configured workspace. A standard MCP endpoint also exposes the complete workflow to ChatGPT. The writer can revise its report based on reviewer feedback. File writes require human approval. The system also estimates LLM cost, truncates long inputs, retries specialist failures, and optionally sends native graph/model/tool traces to LangSmith. All roles use Groq with an environment-selected Qwen model. Runs stay in memory with no database. Its current limits include in-memory state, sequential execution, and no automatic recovery after restart.
 
 Describe features you can demonstrate. Do not claim performance gains, full production readiness, parallel agents, durable checkpoints, or fact-checking guarantees.
 
@@ -84,7 +84,7 @@ Settings groups:
 - `GROQ_API_KEY` authenticates all model calls; `LLM_MODEL` chooses the Groq model (default `qwen/qwen3.8-27b`).
 - `TAVILY_API_KEY` enables Tavily, the only web-search provider.
 - `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` enable tracing. `LANGSMITH_PROJECT` groups runs; `LANGSMITH_ENDPOINT` selects the tracing API.
-- MCP URL locates the file tool server.
+- WORKSPACE_ROOT configures the directory available to local file tools.
 - Each role has an input-text token budget.
 - Retry count/delay configure attempts and exponential waiting.
 - Input/output prices estimate USD cost per million tokens. Configure these for your chosen model; the code does not fetch prices.
@@ -146,7 +146,7 @@ State is updated when graph execution returns, not after each node. During execu
 
 `approve_action`: load the in-memory run; reject concurrent execution with HTTP 409 and runs without pending approval with HTTP 400. Save the human choice, optional feedback, and running status. Keep pending_approval true until the gate processes the choice. Schedule `_execute` to start at the gate. The response acknowledges scheduling, not write completion.
 
-`health_check`: fixed healthy response. It proves HTTP routing responds; it does not test Groq credentials, search, or the tool server.
+`health_check`: fixed healthy response. It proves HTTP routing responds; it does not test Groq credentials or search.
 
 ## 8. Graph wiring: src/graph/builder.py
 
@@ -186,7 +186,7 @@ Module-level guard, cost tracker, and registry objects are reused. `run_agent_ll
 8. If any call needs approval, save requested names/arguments and stop before executing the batch. Currently only writer has a write tool, and its node persists those requests in state.
 9. For ordinary tool calls, find the allowed function and await it. Convert success or failure to a `ToolMessage` linked to the model's tool-call ID.
 10. Append the assistant tool-request response and tool results to the local conversation, then ask the model again.
-11. Record one cost entry for all turns in this role invocation and return content, cost, tool results, and raw response. Each model invocation receives task_id/agent metadata for native tracing.
+11. Record one cost entry for all turns in this role invocation and return content, cost, and tool results. Each model invocation receives task_id/agent metadata for native tracing.
 
 The model proposes actions; Python owns permission checking and execution. A `ToolMessage` tells the model what actually happened. Without it, a tool call is just a request, not evidence that a tool ran.
 
@@ -244,33 +244,16 @@ Pending approvals and exact write arguments stay in process memory. They are los
 
 - `web_search_tool`: require TAVILY_API_KEY, call Tavily, and convert results into title/url/snippet/relevance JSON. Missing credentials, search failures, and empty results raise errors. The common LLM helper converts that exception into a tool-error message, so the model may still generate an answer; evidence enforcement is not automatic.
 - Tavily uses a synchronous SDK call inside an async function. It can block the event loop; an async client or thread offloading is a future improvement.
-- `file_read_tool`: delegate a relative path to the separate server's read tool.
-- `file_write_tool`: delegate relative path/content to its write tool. Approval is enforced by orchestration; the server endpoint itself has no approval/authentication layer.
-- `_call_file_tool`: create an HTTP client wrapper, call the server, raise on JSON-RPC/tool errors, extract text content, and close the client in `finally`.
 
-`src/tools/mcp_client.py`:
+`src/tools/files.py` contains the local file tools:
 
-- `MCPToolClient.__init__`: normalize configured base URL and initialize no connection yet.
-- `_get_client`: lazily create/recreate an `httpx.AsyncClient` with 30-second timeout.
-- `call_tool`: POST a JSON-RPC envelope to `/mcp/v1/tools/call`; reject HTTP errors; unwrap result or error. Transport failures become error dictionaries.
-- `close`: close the HTTP client if open.
+- `resolve_workspace_path`: resolve the configured WORKSPACE_ROOT and requested path, then require the result to stay inside that directory. This rejects parent-directory and symlink escapes.
+- `file_read_tool`: read the validated path as UTF-8 text.
+- `file_write_tool`: validate the path, create missing parent directories, write UTF-8 text, and return a confirmation. The orchestration layer requires human approval before invoking it.
 
-`mcp_server/server.py`:
+These are ordinary local functions exposed to the Groq agents through LangChain's @tool decorator. They are not separately exposed to ChatGPT. There is no network round trip for file access and no internal MCP client module.
 
-- A separate FastAPI app exposes the file service.
-- `WORKSPACE_ROOT` is configurable with an environment variable, default `/tmp/mcp_workspace`.
-- `TOOL_DEFINITIONS` lists public schemas for read_file, write_file, list_directory, search_files.
-- `JsonRpcRequest` models method/id/params. This is a minimal envelope, not full JSON-RPC/MCP compliance validation.
-- `_resolve_path`: resolve workspace and requested path, then require the resulting path to be inside the workspace using `is_relative_to`. This rejects `../` escapes and neighboring directories with similar names.
-- `_handle_read_file`: check existence and read UTF-8; missing files return an isError payload.
-- `_handle_write_file`: validate path, create missing parents, write UTF-8, and return confirmation. The confirmation's length counts Python characters, despite being labeled bytes.
-- `_handle_list_directory`: validate directory and return sorted names tagged file/dir.
-- `_handle_search_files`: search recursively using a glob pattern and return relative names. This endpoint is exposed for manual use but is not bound to any agent.
-- `_TOOL_HANDLERS`: maps external names to Python handler functions.
-- `tools_list`: return schema definitions inside a JSON-RPC result envelope.
-- `tools_call`: look up handler by name, execute with supplied arguments, return result; unknown tools and exceptions return error envelopes.
-- `health`: fixed health acknowledgment.
-- Direct module execution creates workspace and runs Uvicorn; importing with Uvicorn uses the app directly. Write handlers create directories when needed.
+`mcp_server/server.py` defines the FastMCP server and its four workflow tools, then starts it using mcp.run(transport="http", host="0.0.0.0", port=8001). Run `python -m mcp_server.server`. FastMCP provides the standard /mcp endpoint and manages HTTP startup. There are no custom HTTP routes or separate MCP health endpoint.
 
 This is a learning/local service. Directory validation is useful, but not a substitute for authentication, quotas, atomic filesystem operations, symlink race defenses, or complete sandbox isolation.
 
@@ -315,7 +298,7 @@ Tracing settings and behavior follow [LangSmith's programmatic configuration gui
 
 `pyproject.toml` contains name/version, Python requirement, runtime dependencies, dev tools, setuptools package discovery for src and mcp_server, pytest settings, and Ruff settings. LangChain core supplies messages/tools; langchain-groq supplies the Groq LLM adapter; LangGraph supplies orchestration. Setuptools builds/installs the package. Editable install points imports at your working tree.
 
-`Dockerfile` builds a shared Python base, installs dependencies, copies source, and has two target images with different Uvicorn commands. Compose builds each target, maps ports, sets the internal tool-server URL, and mounts a named volume for tool files (/workspace). depends_on waits for startup ordering, not application readiness.
+`Dockerfile` builds a shared Python base, installs dependencies, copies source, and has two target images with different Uvicorn commands. Compose builds each target, maps ports, mounts the workspace volume at /workspace for both services, and runs the MCP server with python -m mcp_server.server. The services do not depend on each other.
 
 `.env.example` documents configuration without real secrets. `.gitignore` excludes actual .env, environments, caches, and generated files. `.dockerignore` reduces build context. `postman_collection/AgentMesh.postman_collection.json` is a manual API client collection, not runtime Python. Use its run/status/result/approve requests; the older approval task_id body field is harmless but unnecessary because the URL selects the task.
 
@@ -337,7 +320,7 @@ Package `__init__.py` files re-export selected functions/classes through `__all_
 - Health API: exercise HTTP routing with the in-process client.
 - Start API: confirm a task ID and started acknowledgment. This alone does not validate a live completed run.
 
-`tests/test_regressions.py` checks exact saved write arguments through approve/deny API resumes, neighboring-directory path traversal, actual file write/read routed through the in-process file server, rejection of malformed/empty/contradictory reviews, and zero model prices. Parametrization runs the same logic with multiple inputs.
+`tests/test_regressions.py` checks exact saved write arguments through approve/deny API resumes, neighboring-directory path traversal, local file reads/writes within the configured workspace, rejection of malformed/empty/contradictory reviews, and zero model prices. Parametrization runs the same logic with multiple inputs.
 
 Run:
 
@@ -349,14 +332,14 @@ python -m pytest tests/test_regressions.py -v
 ruff check src tests mcp_server --select E9,F
 ```
 
-First-use tokenizer download needs Internet. Passing mocked tests proves local application behavior under scripted model outputs. It does not prove live model quality, search-provider availability, enabled remote LangSmith tracing, container startup, or full MCP compatibility.
+First-use tokenizer download needs Internet. Passing mocked tests proves local application behavior under scripted model outputs. It does not prove live model quality, search-provider availability, enabled remote LangSmith tracing, container startup, or live ChatGPT interoperability.
 
 ## 17. Practice before tomorrow
 
 1. Read sections 1–4 and say the introduction aloud without looking.
 2. Run the tests before entering real API keys. Open a full-pipeline test and trace each scripted response to its node.
 3. Read state.py, builder.py, base.py, and routes.py in that order. These connect the project.
-4. Start both local services and check `/api/v1/health` and server `/health`.
+4. Choose the REST API for Swagger testing or the MCP server for ChatGPT. REST health is `/api/v1/health`; MCP is verified through initialization and tool discovery at `/mcp`.
 5. Use `/docs` to start one small real research request with max_iterations 10. Poll status and inspect result/errors. This consumes paid model usage.
 6. If no write is requested, that is normal; the writer can return text directly. The approval regression test provides a deterministic demonstration without relying on the model's choice.
 7. Change the mocked reviewer to require revision; add writer/reviewer response pairs before complete; observe the revised draft. Extra responses must match the supervisor/worker call order.
@@ -403,3 +386,13 @@ The Groq model ID/tool support and configured price examples can be checked in [
 ## 20. Tracing verification
 
 `tests/test_langsmith.py` covers disabled tracing, missing credentials, client configuration/caching, initialization failure, context metadata/restoration on exceptions, and native LangGraph trace generation using mocked create/update run submission. It verifies that graph and researcher node records include task correlation without using a real API key or contacting LangSmith.
+
+## 21. Running the workflow through MCP
+
+`mcp_server/server.py` registers four standard MCP tools through the standalone fastmcp package using `from fastmcp import FastMCP`. The module defines `mcp = FastMCP(...)` and registers start_research, get_research_status, get_research_result, and respond_to_approval directly with @mcp.tool. They call the existing run handlers rather than duplicating the graph. `_api_result` serializes the response models and turns HTTP lifecycle errors into readable MCP ToolError responses.
+
+The start tool returns a task ID quickly. Status can await the existing background task for up to 20 seconds using asyncio.wait, which does not cancel it on timeout. Result returns the generated report and feedback. Approval requires an explicit choice; pending tool arguments are included in status so the proposed file path/content can be shown first. Tool annotations mark status/result read-only and approval as a write action. Server instructions describe the expected sequence for ChatGPT.
+
+The server attaches a FastMCP lifespan that initializes the optional LangSmith client and flushes traces on shutdown. There is no application-mounting wrapper or create_workflow_app helper. Native FastMCP settings in .env control stateless HTTP and JSON responses. Transport settings do not persist application state: all jobs remain in process memory. The standalone MCP server can run the complete graph without starting src.main on port 8000.
+
+See [the MCP/ChatGPT guide](MCP_CHATGPT.md) and tests/test_mcp_workflow.py for complete examples and protocol tests. No hosting or authentication implementation is added.

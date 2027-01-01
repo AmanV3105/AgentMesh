@@ -20,8 +20,8 @@ class Settings(BaseSettings):
     langsmith_project: str = Field(default="agentmesh")
     langsmith_endpoint: str = Field(default="https://api.smith.langchain.com")
 
-    # MCP
-    mcp_server_url: str = Field(default="http://localhost:8001")
+    # Local agent file workspace
+    workspace_root: str = Field(default="/tmp/mcp_workspace")
 
     # Token budgets
     supervisor_token_budget: int = Field(default=4000)
