@@ -34,6 +34,9 @@ Respond ONLY with the JSON object, nothing else."""
 
 
 async def supervisor_node(state: PipelineState) -> dict:
+    if state.pending_approval:
+        return {"next_agent": "approval_gate"}
+
     has_research = len(state.research_findings) > 0
     has_analysis = len(state.analysis_results) > 0
     has_draft = bool(state.draft_report)

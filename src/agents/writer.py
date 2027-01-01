@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 
 from langchain_core.messages import AIMessage
@@ -98,6 +97,9 @@ async def writer_node(state: PipelineState) -> dict:
     }
 
     if approval_needed:
+        update["pending_tool_calls"] = [
+            tc for tc in result["tool_calls"] if tc.get("requires_approval")
+        ]
         update["pending_approval"] = True
         update["approval_context"] = (
             "Writer agent wants to save the report to disk. "

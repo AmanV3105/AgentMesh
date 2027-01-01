@@ -10,8 +10,8 @@ class CostTracker:
         input_cost_per_m: float | None = None,
         output_cost_per_m: float | None = None,
     ) -> None:
-        self._input_cost_per_m = input_cost_per_m or settings.input_cost_per_m
-        self._output_cost_per_m = output_cost_per_m or settings.output_cost_per_m
+        self._input_cost_per_m = input_cost_per_m if input_cost_per_m is not None else settings.input_cost_per_m
+        self._output_cost_per_m = output_cost_per_m if output_cost_per_m is not None else settings.output_cost_per_m
 
     def compute_cost(self, input_tokens: int, output_tokens: int) -> float:
         input_cost = (input_tokens / 1_000_000) * self._input_cost_per_m

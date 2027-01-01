@@ -7,20 +7,18 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
 
-    # LLM
-    llm_provider: str = Field(default="openai")
-    llm_model: str = Field(default="gpt-4o")
-    openai_api_key: str = Field(default="")
-    anthropic_api_key: str = Field(default="")
+    # All agent roles use Groq; the model can be changed in .env.
+    llm_model: str = Field(default="qwen/qwen3.8-27b")
+    groq_api_key: str = Field(default="")
 
-    # Search APIs
-    exa_api_key: str = Field(default="")
+    # Tavily web search
     tavily_api_key: str = Field(default="")
 
-    # Langfuse
-    langfuse_public_key: str = Field(default="")
-    langfuse_secret_key: str = Field(default="")
-    langfuse_host: str = Field(default="http://localhost:3000")
+    # Optional LangSmith tracing
+    langsmith_tracing: bool = Field(default=False)
+    langsmith_api_key: str = Field(default="")
+    langsmith_project: str = Field(default="agentmesh")
+    langsmith_endpoint: str = Field(default="https://api.smith.langchain.com")
 
     # MCP
     mcp_server_url: str = Field(default="http://localhost:8001")
@@ -37,8 +35,8 @@ class Settings(BaseSettings):
     retry_base_delay: float = Field(default=1.0)
 
     # Cost tracking (per 1M tokens)
-    input_cost_per_m: float = Field(default=2.50)
-    output_cost_per_m: float = Field(default=10.00)
+    input_cost_per_m: float = Field(default=0.80)
+    output_cost_per_m: float = Field(default=4.00)
 
 
 settings = Settings()

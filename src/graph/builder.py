@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 import logging
-import uuid
-from typing import Any
 
-from langgraph.graph import StateGraph, END
+from langgraph.graph import END, StateGraph
 
-from src.agents.supervisor import supervisor_node
-from src.agents.researcher import researcher_node
 from src.agents.analyst import analyst_node
-from src.agents.writer import writer_node
+from src.agents.researcher import researcher_node
 from src.agents.reviewer import reviewer_node
+from src.agents.supervisor import supervisor_node
+from src.agents.writer import writer_node
 from src.graph.checkpoints import approval_gate_node
-from src.middleware.retry import with_retry, RetryExhausted
+from src.middleware.retry import RetryExhausted, with_retry
 from src.models.state import AgentRole, PipelineState
 from src.observability.cost_tracker import CostTracker
 
@@ -96,7 +94,10 @@ def build_graph() -> StateGraph:
     graph.add_node("approval_gate", approval_gate_node)
     graph.add_node("finalize", finalize_node)
 
-    graph.set_entry_point("supervisor")
+    graph.set_conditional_entry_point(
+        lambda state: "approval_gate" if state.pending_approval else "supervisor",
+        {"approval_gate": "approval_gate", "supervisor": "supervisor"},
+    )
 
     graph.add_conditional_edges(
         "supervisor",
@@ -136,25 +137,3 @@ def get_compiled_graph():
     if _compiled_graph is None:
         _compiled_graph = build_graph().compile()
     return _compiled_graph
-
-
-async def run_pipeline(
-    query: str,
-    company_or_topic: str = "",
-    max_iterations: int = 5,
-    task_id: str | None = None,
-) -> PipelineState:
-    graph = get_compiled_graph()
-
-    initial_state = PipelineState(
-        task_id=task_id or str(uuid.uuid4()),
-        query=query,
-        company_or_topic=company_or_topic or query,
-        max_iterations=max_iterations,
-    )
-
-    final_state = await graph.ainvoke(initial_state)
-
-    if isinstance(final_state, dict):
-        return PipelineState(**final_state)
-    return final_state

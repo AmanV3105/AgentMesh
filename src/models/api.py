@@ -34,7 +34,6 @@ class RunResponse(BaseModel):
 
 
 class ApprovalRequest(BaseModel):
-    task_id: str
     approved: bool
     reason: str = ""
 

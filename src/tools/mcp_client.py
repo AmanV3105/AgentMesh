@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
@@ -26,20 +25,6 @@ class MCPToolClient:
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(timeout=30.0)
         return self._client
-
-    async def list_tools(self) -> list[dict[str, Any]]:
-        try:
-            client = await self._get_client()
-            resp = await client.post(
-                f"{self._base_url}/mcp/v1/tools/list",
-                json={"jsonrpc": "2.0", "method": "tools/list", "id": 1},
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            return data.get("result", {}).get("tools", [])
-        except httpx.HTTPError as exc:
-            logger.warning("MCP tools/list failed: %s", exc)
-            return []
 
     async def call_tool(
         self,

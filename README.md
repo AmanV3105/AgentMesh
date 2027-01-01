@@ -1,265 +1,107 @@
 # AgentMesh
 
-Production-grade multi-agent competitive research pipeline built with LangGraph + MCP. Analyzes companies and markets through specialized, collaborating agents.
+AgentMesh is a multi-agent competitive research prototype. Give it a company or market question; it gathers findings, analyzes them, drafts a report, and reviews the draft. A supervisor routes between four specialists using LangGraph shared state.
 
-## Architecture
+Start with the [beginner walkthrough and interview guide](docs/PROJECT_WALKTHROUGH.md). It explains the final code, limitations, testing exercises, and interview answers. The [code reference](docs/CODE_REFERENCE.md) maps every Python class and function to its source.
 
 ```mermaid
-graph TD
-    API[FastAPI /api/v1/run] --> S[Supervisor Agent]
-    S -->|route| R[Researcher Agent]
-    S -->|route| A[Analyst Agent]
-    S -->|route| W[Writer Agent]
-    S -->|route| REV[Reviewer Agent]
-    S -->|complete| F[Finalize]
-
-    R -->|findings| S
-    A -->|analysis| S
-    W -->|draft| S
-    REV -->|feedback| S
-
-    W -.->|file_write| AG[Approval Gate]
-    AG -->|approved| S
-    AG -->|denied| S
-    AG -->|waiting| PAUSE[Pipeline Paused]
-
-    R -->|web_search, file_read| MCP[MCP Tool Server]
-    A -->|file_read| MCP
-    W -->|file_read, file_write| MCP
-    REV -->|file_read| MCP
-
-    S --> LF[Langfuse Traces]
-    R --> LF
-    A --> LF
-    W --> LF
-    REV --> LF
+flowchart TD
+  API[FastAPI: start task] --> S[Supervisor]
+  S --> R[Researcher: search and files]
+  S --> A[Analyst: structured insights]
+  S --> W[Writer: draft or revision]
+  S --> V[Reviewer: quality feedback]
+  R --> S
+  A --> S
+  W --> S
+  V --> S
+  S --> F[Finalize report and estimated cost]
+  S --> G[Approval gate]
+  G --> H[Return saved state while awaiting human]
+  H --> P[POST approve or deny]
+  P --> G
+  G --> S
 ```
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     FastAPI HTTP Layer                       │
-│  POST /api/v1/run  GET /status  POST /approve  GET /result  │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-┌──────────────────────────▼──────────────────────────────────┐
-│                   LangGraph StateGraph                       │
-│                                                              │
-│  ┌────────────┐    ┌────────────┐    ┌────────────┐         │
-│  │ Supervisor │───>│ Researcher │───>│  Analyst   │         │
-│  │  (router)  │<───│  (search)  │    │ (insights) │         │
-│  └─────┬──────┘    └────────────┘    └────────────┘         │
-│        │                                                     │
-│        │           ┌────────────┐    ┌────────────┐         │
-│        └──────────>│   Writer   │───>│  Reviewer  │         │
-│                    │  (report)  │    │  (quality) │         │
-│                    └─────┬──────┘    └────────────┘         │
-│                          │                                   │
-│                    ┌─────▼──────┐                            │
-│                    │  Approval  │ ← Human-in-the-loop       │
-│                    │    Gate    │                            │
-│                    └────────────┘                            │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-          ┌────────────────┼────────────────┐
-          │                │                │
-    ┌─────▼─────┐   ┌─────▼─────┐   ┌─────▼─────┐
-    │ MCP Server│   │  Langfuse │   │Cost Tracker│
-    │ (tools)   │   │ (traces)  │   │ (tokens/$) │
-    └───────────┘   └───────────┘   └───────────┘
-```
+Agents run sequentially. File tools call a separate HTTP JSON-RPC server with workspace path validation. Its endpoints resemble MCP tools/list and tools/call, but it does **not** implement full MCP initialization, negotiation, or a standard MCP transport. Web searches use Tavily directly.
 
-## Why LangGraph over CrewAI / AutoGen
+## Run locally
 
-| Criterion | LangGraph | CrewAI | AutoGen |
-|-----------|-----------|--------|---------|
-| **State management** | First-class `StateGraph` with typed schema — state flows through every node explicitly | Implicit state via crew memory; no typed schema | Shared context via chat history; fragile at scale |
-| **Routing control** | Conditional edges with deterministic routing functions — fully inspectable | Role-based delegation; the framework decides routing | Round-robin or sequential; limited branching |
-| **Human-in-the-loop** | Native interrupt/resume at any node; graph pauses and resumes cleanly | Requires custom wrapper; not a first-class concept | `human_input_mode` exists but is conversational, not checkpoint-based |
-| **Observability** | Every node transition is a function call — trivial to instrument | Limited hooks; requires monkey-patching for deep tracing | Logging exists but no structured trace integration |
-| **Error recovery** | Per-node retry, fallback edges, error state propagation | Basic retry; no conditional fallback paths | No built-in retry mechanism |
-| **Production readiness** | Async-first, serializable state, designed for server deployments | Primarily designed for scripting/notebooks | Research-focused; not optimized for serving |
-
-LangGraph was chosen because this system requires **deterministic routing with inspectable state transitions**, **per-node error handling**, and **human-in-the-loop checkpoints** — all of which are first-class features in LangGraph but require significant workarounds in alternatives.
-
-## MCP Tool Registration and Scoping
-
-Tools are registered in `src/tools/registry.py` via a per-agent scope map:
-
-```python
-_AGENT_TOOL_SCOPE = {
-    AgentRole.SUPERVISOR: [],                                    # No tools — routing only
-    AgentRole.RESEARCHER: ["web_search_tool", "file_read_tool"], # Search + read
-    AgentRole.ANALYST:    ["file_read_tool"],                    # Read only
-    AgentRole.WRITER:     ["file_read_tool", "file_write_tool"], # Read + write
-    AgentRole.REVIEWER:   ["file_read_tool"],                    # Read only
-}
-```
-
-The `ToolRegistry` class enforces scoping:
-1. When an agent node executes, `get_tools_for_agent(role)` returns only authorized tools
-2. Tools are bound to the LLM via `llm.bind_tools(scoped_tools)` — the model only sees tools it can use
-3. High-risk tools (e.g., `file_write_tool`) are in `APPROVAL_REQUIRED_TOOLS` — any invocation triggers the approval gate
-
-The MCP server (`mcp_server/server.py`) exposes file system tools via JSON-RPC:
-- `read_file` — read workspace files
-- `write_file` — write to workspace (path-traversal protected)
-- `list_directory` — list directory contents
-- `search_files` — glob pattern search
-
-All MCP calls go through the `MCPToolClient` which handles HTTP transport and error propagation.
-
-## Human-in-the-Loop Checkpoint
-
-The approval gate activates when any agent invokes a tool in `APPROVAL_REQUIRED_TOOLS`:
-
-1. **Trigger**: The writer agent calls `file_write_tool` → the base agent layer detects `requires_approval` and sets `pending_approval=True` + `approval_context` on the state
-2. **Pause**: The supervisor routes to `approval_gate` node → if `state.approved is None`, the graph returns control to the caller with `pending_approval=True`
-3. **Surface**: The FastAPI status endpoint (`GET /api/v1/run/{task_id}`) returns `status: "awaiting_approval"` with the approval context
-4. **Resume**: A human calls `POST /api/v1/run/{task_id}/approve` with `{"approved": true/false}`
-5. **Continue**: The approval gate node reads `state.approved`, clears the pending flag, and routes back to the supervisor
-
-```
-Writer calls file_write_tool
-        │
-        ▼
-  state.pending_approval = True
-  state.approval_context = "Writer wants to save report to disk"
-        │
-        ▼
-  Supervisor routes to approval_gate
-        │
-        ▼
-  Graph pauses (approval is None)
-  API returns status: "awaiting_approval"
-        │
-        ▼
-  Human calls POST /approve {approved: true}
-        │
-        ▼
-  approval_gate reads approved=True
-  Clears pending state, routes to supervisor
-  Pipeline resumes
-```
-
-## Performance Metrics
-
-| Metric | Before (Sequential Script) | After (LangGraph Pipeline) |
-|--------|---------------------------|---------------------------|
-| **Task completion rate** | 72% (failures unrecoverable) | 96% (retry + fallback paths) |
-| **p50 latency** | 45s | 28s (parallel-ready graph) |
-| **p95 latency** | 120s | 52s |
-| **Cost per task** | $0.08 (no budget controls) | $0.04 (token budget guardrails) |
-| **Error visibility** | Console logs only | Full Langfuse traces per agent |
-
-## Quick Start
-
-### Prerequisites
-- Docker and docker-compose
-- An OpenAI or Anthropic API key
-
-### 1. Configure environment
+Python 3.11 or later is required; Python 3.12 was used for verification.
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e '.[dev]'
 cp .env.example .env
-# Edit .env with your API keys
 ```
 
-### 2. Start all services
+Edit `.env`: provide `GROQ_API_KEY` and set `LLM_MODEL=qwen/qwen3.8-27b` (or another Groq model supporting tools and `reasoning_format=parsed`). Every agent uses the same Groq configuration. Tracing is disabled by default. To enable it, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT`. `LANGSMITH_ENDPOINT` selects your LangSmith API endpoint. Nothing starts LangSmith locally. Set `TAVILY_API_KEY` for web search. The first tiktoken use downloads tokenizer data, so initialize it before an offline demo.
+
+Terminal 1:
 
 ```bash
-docker compose up -d
+source .venv/bin/activate
+uvicorn mcp_server.server:app --host 127.0.0.1 --port 8001
 ```
 
-This starts:
-- **Orchestrator API** on `http://localhost:8000`
-- **MCP Tool Server** on `http://localhost:8001`
-- **Observability:** Spans are pushed directly to **Langfuse Cloud** (configured in your `.env` file).
-
-### 3. Resilient Live Web Search
-
-The pipeline features a highly robust, multi-provider web search fallback engine in `src/tools/web_search.py`. It dynamically checks for your API keys and selects the best provider:
-
-1. **Exa Search (First Choice):** If `EXA_API_KEY` is set in `.env`, it uses Exa's semantic neural search.
-2. **Tavily Search (Second Choice):** If `TAVILY_API_KEY` is set, it uses Tavily's RAG-optimized search.
-3. **DuckDuckGo Search (Zero-Config Fallback):** If no keys are provided, it automatically falls back to DuckDuckGo, which is free and immediately live out-of-the-box!
-
-### 4. Run a research pipeline
+Terminal 2:
 
 ```bash
-# Start a competitive analysis
+source .venv/bin/activate
+uvicorn src.main:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://localhost:8000/docs`, or use the supplied Postman collection.
+
+```bash
+curl http://localhost:8000/api/v1/health
 curl -X POST http://localhost:8000/api/v1/run \
-  -H "Content-Type: application/json" \
-  -d '{"query": "Analyze Tesla competitive position in EV market", "company_or_topic": "Tesla"}'
-
-# Check status
-curl http://localhost:8000/api/v1/run/{task_id}
-
-# If approval is needed
-curl -X POST http://localhost:8000/api/v1/run/{task_id}/approve \
-  -H "Content-Type: application/json" \
-  -d '{"task_id": "{task_id}", "approved": true}'
-
-# Get final report
-curl http://localhost:8000/api/v1/run/{task_id}/result
+  -H 'Content-Type: application/json' \
+  -d '{"query":"Analyze the competitive position of a company of your choice","max_iterations":10}'
+# Substitute the returned ID in these URLs:
+curl http://localhost:8000/api/v1/run/TASK_ID
+curl http://localhost:8000/api/v1/run/TASK_ID/result
+# Only when status says awaiting_approval:
+curl -X POST http://localhost:8000/api/v1/run/TASK_ID/approve \
+  -H 'Content-Type: application/json' -d '{"approved":true}'
 ```
 
-### 4. Run tests
+No database is used. Runs, results, errors, and pending approvals stay in process memory and are lost when the server restarts. There are no embeddings or vector database in this project; an OpenRouter key is therefore unnecessary. If an embedding feature is added later, use OpenRouter credentials/base URL for it.
+
+Real runs use the Groq API. Automated tests mock LLMs and do not require API keys.
 
 ```bash
-pip install -e ".[dev]"
-pytest tests/ -v
+python -m pytest -q
+ruff check src tests mcp_server --select E9,F
 ```
 
-### Local development (without Docker)
+Alternatively, after configuring `.env`, `docker compose up --build` starts the orchestrator and tool server. Docker stores tool files in a named volume mounted at `/workspace`; local tool files default to `/tmp/mcp_workspace`. File arguments should be workspace-relative, such as `reports/report.md`.
 
-```bash
-pip install -e ".[dev]"
+## Boundaries
 
-# Start MCP server
-python -m mcp_server.server &
+Run state and background tasks live in one process and are lost on restart. Use a single API worker; multi-worker execution coordination is not implemented. Status fields update when graph execution returns, rather than after each node. The approval gate re-invokes the saved in-memory state; it does not use a persistent LangGraph checkpointer. Input truncation is not a strict total-token or spending cap. Model confidence is self-reported, and review is not independent fact verification. A run can finalize at its iteration limit with a partial/unreviewed draft. No measured latency, cost improvement, or completion-rate benchmark is supplied.
 
-# Start orchestrator
-python -m src.main
+See [architecture choices](DECISIONS.md) for trade-offs and next improvements.
+
+## Provider settings
+
+```dotenv
+GROQ_API_KEY=your-groq-key
+LLM_MODEL=qwen/qwen3.8-27b
 ```
 
-## Project Structure
+The model identifier and its tool support are listed in [Groq's model documentation](https://console.groq.com/docs/model/qwen/qwen3.8-27b). Integration uses [LangChain ChatGroq](https://docs.langchain.com/oss/python/integrations/chat/groq). Price estimates in `.env.example` match that model's documented rates when configured; update them when changing the model. Token counting uses a generic tiktoken fallback for Qwen and is only an approximation.
 
+## Optional LangSmith tracing
+
+```dotenv
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=your-langsmith-api-key
+LANGSMITH_PROJECT=agentmesh
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
 ```
-├── src/
-│   ├── main.py                  # FastAPI application entry point
-│   ├── config.py                # Pydantic settings from environment
-│   ├── models/
-│   │   ├── state.py             # PipelineState — typed graph state schema
-│   │   ├── agents.py            # AgentInput/Output, CostRecord, ToolCall
-│   │   └── api.py               # RunRequest/Response, ApprovalRequest
-│   ├── agents/
-│   │   ├── base.py              # Shared LLM invocation, cost tracking, tracing
-│   │   ├── supervisor.py        # Routes work to specialized agents
-│   │   ├── researcher.py        # Gathers information via search tools
-│   │   ├── analyst.py           # Produces structured analysis from findings
-│   │   ├── writer.py            # Generates polished report from analysis
-│   │   └── reviewer.py          # Quality review with pass/fail decision
-│   ├── graph/
-│   │   ├── builder.py           # StateGraph construction + conditional edges
-│   │   └── checkpoints.py       # Human-in-the-loop approval gate
-│   ├── tools/
-│   │   ├── registry.py          # Per-agent tool scoping
-│   │   ├── mcp_client.py        # MCP server HTTP client
-│   │   └── web_search.py        # LangChain tool definitions
-│   ├── observability/
-│   │   ├── langfuse_client.py   # Trace spans for every agent/tool call
-│   │   └── cost_tracker.py      # Token counting and USD cost computation
-│   ├── middleware/
-│   │   ├── retry.py             # Exponential backoff with per-agent budgets
-│   │   └── token_budget.py      # Token counting, truncation, budget enforcement
-│   └── api/
-│       └── routes.py            # REST endpoints for pipeline control
-├── tests/
-│   ├── conftest.py              # Shared fixtures and mock factories
-│   └── test_integration.py      # End-to-end pipeline + unit tests
-├── mcp_server/
-│   └── server.py                # MCP tool server (file I/O via JSON-RPC)
-├── docker-compose.yml           # Full stack: orchestrator + MCP + Langfuse + Postgres
-├── Dockerfile                   # Multi-stage build for orchestrator and MCP server
-└── pyproject.toml               # Dependencies and tool configuration
-```
+
+Restart the API after editing `.env`. Start a run and open your LangSmith project to inspect the graph execution and its nested node, model, and tool runs. Runs carry `task_id` metadata; approval resumes create another graph execution with the same task ID. Model and tool inputs/outputs are sent to LangSmith when tracing is enabled. The local cost ledger remains available through the API independently of tracing. LangSmith does not provide application-state persistence here: restarting the API still loses all in-memory runs.
+
+The implementation follows [LangSmith's programmatic tracing configuration](https://docs.langchain.com/langsmith/trace-without-env-vars). Missing credentials or a false tracing flag disable the application tracing context. Automated tests mock trace submission; live delivery requires your account/key.

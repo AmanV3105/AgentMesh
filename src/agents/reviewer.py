@@ -73,16 +73,17 @@ async def reviewer_node(state: PipelineState) -> dict:
                 requires_revision=r.get("requires_revision", False),
             ))
         passed = parsed.get("overall_pass", False)
-        if not isinstance(passed, bool):
-            passed = all(f.rating >= 3 and not f.requires_revision for f in feedback_items)
-    except (json.JSONDecodeError, AttributeError, TypeError):
+        passed = passed is True and bool(feedback_items) and all(
+            f.rating >= 3 and not f.requires_revision for f in feedback_items
+        )
+    except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
         feedback_items.append(ReviewFeedback(
             section="General",
             rating=3,
             feedback=content[:500],
-            requires_revision=False,
+            requires_revision=True,
         ))
-        passed = True
+        passed = False
 
     logger.info("Reviewer: pass=%s, %d feedback items", passed, len(feedback_items))
 

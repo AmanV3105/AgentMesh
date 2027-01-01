@@ -14,46 +14,38 @@ async def approval_gate_node(state: PipelineState) -> dict:
 
     When the graph reaches this node, it pauses execution.
     The FastAPI layer surfaces the approval request, and when
-    the human responds, the graph resumes from this node.
+    the human responds, the API starts the graph at this gate with saved state.
     """
     if state.approved is True:
         logger.info("Approval granted for task %s", state.task_id)
-        
-        # Find the last AIMessage with tool_calls in message history
-        pending_tool_call = None
-        for msg in reversed(state.messages):
-            if hasattr(msg, "tool_calls") and msg.tool_calls:
-                pending_tool_call = msg.tool_calls[0]
-                break
 
+        from src.tools.web_search import file_write_tool
+
+        errors = []
+        for call in state.pending_tool_calls:
+            if call["tool_name"] == "file_write_tool":
+                try:
+                    await file_write_tool.ainvoke(call["arguments"])
+                except Exception as exc:
+                    errors.append(f"Approved write failed: {exc}")
         messages = [AIMessage(content="Approval gate: APPROVED — resuming pipeline.")]
-        if pending_tool_call and pending_tool_call.get("name") == "file_write_tool":
-            tool_args = pending_tool_call.get("args", {})
-            logger.info("Executing approved file_write_tool: %s", tool_args)
-            try:
-                from src.tools.web_search import file_write_tool
-                from langchain_core.messages import ToolMessage
-                result = await file_write_tool.ainvoke(tool_args)
-                logger.info("Approved tool executed successfully: %s", result)
-                messages.append(ToolMessage(
-                    content=str(result),
-                    tool_call_id=pending_tool_call.get("id", ""),
-                    name="file_write_tool",
-                ))
-            except Exception as exc:
-                logger.error("Failed to execute approved tool: %s", exc)
 
         return {
             "pending_approval": False,
+            "pending_tool_calls": [],
+            "status": "running",
             "approved": None,
             "approval_context": "",
             "next_agent": AgentRole.SUPERVISOR,
             "messages": messages,
+            "errors": errors,
         }
     elif state.approved is False:
         logger.info("Approval denied for task %s", state.task_id)
         return {
             "pending_approval": False,
+            "pending_tool_calls": [],
+            "status": "running",
             "approved": None,
             "approval_context": "",
             "next_agent": AgentRole.SUPERVISOR,

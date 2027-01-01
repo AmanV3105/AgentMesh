@@ -4,6 +4,8 @@ import logging
 
 import tiktoken
 
+from src.config import settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -18,11 +20,11 @@ class TokenBudgetExceeded(Exception):
 
 
 class TokenBudgetGuard:
-    def __init__(self, model: str = "gpt-4o") -> None:
+    def __init__(self, model: str | None = None) -> None:
         try:
-            self._encoder = tiktoken.encoding_for_model(model)
+            self._encoder = tiktoken.encoding_for_model(model or settings.llm_model)
         except KeyError:
-            self._encoder = tiktoken.get_encoding("cl100k_base")
+            self._encoder = tiktoken.get_encoding("o200k_base")
 
     def count_tokens(self, text: str) -> int:
         return len(self._encoder.encode(text))

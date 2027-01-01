@@ -4,9 +4,9 @@ import operator
 from enum import Enum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
-from langgraph.graph.message import add_messages
 from langchain_core.messages import BaseMessage
+from langgraph.graph.message import add_messages
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AgentRole(str, Enum):
@@ -80,6 +80,7 @@ class PipelineState(BaseModel):
     pending_approval: bool = False
     approval_context: str = ""
     approved: bool | None = None
+    pending_tool_calls: list[dict] = Field(default_factory=list)
 
     # Cost tracking
     cost_ledger: Annotated[list[CostEntry], operator.add] = Field(default_factory=list)
@@ -87,7 +88,6 @@ class PipelineState(BaseModel):
 
     # Error tracking
     errors: Annotated[list[str], operator.add] = Field(default_factory=list)
-    agent_retry_counts: dict[str, int] = Field(default_factory=dict)
 
     # Completion
     completed: bool = False

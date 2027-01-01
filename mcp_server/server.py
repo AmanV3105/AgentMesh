@@ -5,7 +5,6 @@ connect to for file I/O, data lookups, and external API access.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 from pathlib import Path
@@ -79,7 +78,7 @@ class JsonRpcRequest(BaseModel):
 def _resolve_path(relative: str) -> Path:
     base = Path(WORKSPACE_ROOT).resolve()
     target = (base / relative).resolve()
-    if not str(target).startswith(str(base)):
+    if not target.is_relative_to(base):
         raise ValueError(f"Path traversal detected: {relative}")
     return target
 

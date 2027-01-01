@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 
 from fastapi import FastAPI
 
 from src.api.routes import router
-from src.observability.langfuse_client import get_langfuse
+from src.observability.langsmith_client import get_langsmith
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,16 +20,16 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Starting AgentMesh service")
-    get_langfuse()
+    client = get_langsmith()
     yield
     logger.info("Shutting down AgentMesh service")
-    lf = get_langfuse()
-    lf.flush()
+    if client is not None:
+        await asyncio.to_thread(client.flush)
 
 
 app = FastAPI(
     title="AgentMesh API",
-    description="AgentMesh — Production-grade multi-agent task orchestration with LangGraph, MCP, and Langfuse",
+    description="AgentMesh — Multi-agent research task orchestration with LangGraph, MCP, and LangSmith",
     version="1.0.0",
     lifespan=lifespan,
 )
